@@ -453,10 +453,14 @@ function handleCommunity(ws, type, msg) {
     };
     const full = JSON.stringify({ type: "chat_msg", ...out });
     const pop = JSON.stringify({ type: "chat_mention", ...out, image: "", hasImage: !!image });
+    const fresh = JSON.stringify({ type: "chat_new", id: out.id }); // a tiny "one more unread" for people not in the chat
     for (const o of globals) {
       if (o === ws || o.readyState !== WebSocket.OPEN) continue;
       if (o.chatOpen) o.send(full);
-      else if (everyone || (o.chat && mentions.includes(o.chat.name))) o.send(pop);
+      else {
+        if (everyone || (o.chat && mentions.includes(o.chat.name))) o.send(pop);
+        if (o.chat) o.send(fresh);
+      }
     }
     send(ws, "chat_ack", { id: out.id, at: t, dev, everyone, mentions });
     return true;
