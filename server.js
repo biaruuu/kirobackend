@@ -421,10 +421,13 @@ function handleCommunity(ws, type, msg) {
     const text = cleanChat(msg.text, COMMUNITY_TEXT_MAX);
     let image = "";
     if (typeof msg.image === "string" && msg.image) {
-      if (!msg.image.startsWith("data:image/jpeg;base64,") || msg.image.length > COMMUNITY_IMAGE_MAX) {
+      if (isGifUrl(msg.image)) {
+        image = msg.image;
+      } else if (!msg.image.startsWith("data:image/jpeg;base64,") || msg.image.length > COMMUNITY_IMAGE_MAX) {
         return sendError(ws, "bad_message", "photo too large"), true;
+      } else {
+        image = msg.image;
       }
-      image = msg.image;
     }
     if (!text && !image) return true;
     ws.lastChat = t;
@@ -774,13 +777,72 @@ function json(res, status, body) {
   res.end(data);
 }
 
+
+// ------------------------------------------------------------------ gifs ---
+// GIF search for the community chat, powered by KLIPY. The key stays here, never in the app.
+const KLIPY_KEY = process.env.KLIPY_API_KEY || "";
+const gifCache = new Map(); // "mode|q|page" -> { at, body }
+const gifHits = new Map(); // ip -> { n, reset }
+
+function isGifUrl(v) {
+  if (typeof v !== "string" || v.length > 400) return false;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && (u.hostname === "klipy.com" || u.hostname.endsWith(".klipy.com"));
+  } catch {
+    return false;
+  }
+}
+
+function gifLimited(ip) {
+  const t = Date.now();
+  let h = gifHits.get(ip);
+  if (!h || t > h.reset) gifHits.set(ip, (h = { n: 0, reset: t + 60_000 }));
+  return ++h.n > 60;
+}
+
+function pickFile(file, sizes) {
+  for (const s of sizes) {
+    const f = file && file[s];
+    const g = f && (f.gif || f.webp);
+    if (g && isGifUrl(g.url)) return { url: g.url, w: g.width | 0, h: g.height | 0 };
+  }
+  return null;
+}
+
+async function gifSearch(q, page) {
+  const mode = q ? "search" : "trending";
+  const key = `${mode}|${q}|${page}`;
+  const hit = gifCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.body;
+  const qs = new URLSearchParams({ page: String(page), per_page: "24", content_filter: "medium", locale: "us" });
+  if (q) qs.set("q", q);
+  const r = await fetch(`https://api.klipy.com/api/v1/${encodeURIComponent(KLIPY_KEY)}/gifs/${mode}?${qs}`, {
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) throw new Error("klipy " + r.status);
+  const j = await r.json();
+  const d = (j && j.data) || {};
+  const items = [];
+  for (const g of d.data || []) {
+    const preview = pickFile(g.file, ["sm", "md", "xs"]);
+    const full = pickFile(g.file, ["md", "sm", "hd"]);
+    if (!preview || !full || !g.slug) continue;
+    items.push({ slug: String(g.slug).slice(0, 120), title: String(g.title || "").slice(0, 80), preview, url: full.url, w: full.w, h: full.h });
+  }
+  const body = { items, page: d.current_page | 0 || page, next: !!d.has_next };
+  if (gifCache.size > 200) gifCache.clear();
+  gifCache.set(key, { at: Date.now(), body });
+  return body;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
 
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
     });
     return res.end();
@@ -793,6 +855,31 @@ const server = http.createServer((req, res) => {
       rooms: rooms.size,
       uptime: Math.round(process.uptime()),
     });
+  }
+
+  if (url.pathname === "/gifs" || url.pathname === "/gifs/share") {
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+    if (!KLIPY_KEY) return json(res, 503, { error: "not_configured" });
+    if (gifLimited(ip)) return json(res, 429, { error: "slow_down" });
+    if (req.method === "GET" && url.pathname === "/gifs") {
+      const q = cleanChat(url.searchParams.get("q") || "", 60);
+      const page = Math.min(20, Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1));
+      gifSearch(q, page).then((b) => json(res, 200, b), () => json(res, 502, { error: "upstream" }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/gifs/share") {
+      const slug = (url.searchParams.get("slug") || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 120);
+      const q = cleanChat(url.searchParams.get("q") || "", 60);
+      if (slug) {
+        fetch(`https://api.klipy.com/api/v1/${encodeURIComponent(KLIPY_KEY)}/gifs/share/${slug}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ q }),
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => {});
+      }
+      return json(res, 200, { ok: true });
+    }
   }
 
   // lets the app check a room code before opening the socket

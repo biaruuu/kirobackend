@@ -19,6 +19,7 @@ Free Render plan natutulog kapag walang traffic, kaya may delay sa unang connect
 |---|---|
 | `PORT` | default 8080 (Render ang nagse-set) |
 | `ADMIN_TOKEN` | lihim na susi ng developer para mag-announce (sa app: Admin > Live announcement). Walang laman = patay ang announce |
+| `KLIPY_API_KEY` | key ng KLIPY (klipy.com/developers) para sa GIF search ng community. Walang laman = patay ang GIFs |
 | `WS_TOKEN` | kung nakalagay, connect gamit `/ws?token=...` |
 | `ALLOWED_ORIGINS` | comma-separated web origins; native app walang Origin kaya pasok pa rin |
 | `MAX_ROOM_SIZE` | default 50 |
@@ -85,6 +86,6 @@ State ay nasa memory, kaya isang instance lang (huwag mag-scale sa maraming inst
 
 Pagkatapos ng `global_join`, ang app ay nagpapadala ng `chat_join {uid,name,avatar,decoration,nameFont}`.
 - `chat_open {open}` — kung bukas ang Community screen, natatanggap ang lahat ng `chat_msg` at `chat_typing`.
-- `chat_send {id,text,image?,token?}` — `image` ay maliit na `data:image/jpeg;base64,…` (≤ ~175 KB). Ang `token` (ADMIN_TOKEN) ang nagbibigay ng `dev` at ng karapatang mag-`@everyone`.
+- `chat_send {id,text,image?,token?}` — `image` ay (o isang https link ng GIF mula sa klipy.com, galing sa `GET /gifs?q=&page=`) maliit na `data:image/jpeg;base64,…` (≤ ~175 KB). Ang `token` (ADMIN_TOKEN) ang nagbibigay ng `dev` at ng karapatang mag-`@everyone`.
 - Kung hindi nakabukas ang chat, `chat_mention` lang ang natatanggap (kapag na-tag, o `@everyone` mula sa dev).
 - `chat_typing`, `chat_delete {id,token}` (dev lang) → `chat_deleted`.
