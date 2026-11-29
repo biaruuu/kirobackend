@@ -86,6 +86,7 @@ State ay nasa memory, kaya isang instance lang (huwag mag-scale sa maraming inst
 
 Pagkatapos ng `global_join`, ang app ay nagpapadala ng `chat_join {uid,name,avatar,decoration,nameFont}`.
 - `chat_open {open}` — kung bukas ang Community screen, natatanggap ang lahat ng `chat_msg` at `chat_typing`.
+- `presence_set {uid,name,avatar,decoration,version,watching?{title,episode}}` / `presence_clear` — sino ang online ngayon. Ang admin lang (`admin_watch {token}`) ang nakakatanggap ng `presence_list {total,users[]}`, live.
 - `chat_send {id,text,image?,token?}` — `image` ay (o isang https link ng GIF mula sa klipy.com, galing sa `GET /gifs?q=&page=`) maliit na `data:image/jpeg;base64,…` (≤ ~175 KB). Ang `token` (ADMIN_TOKEN) ang nagbibigay ng `dev` at ng karapatang mag-`@everyone`.
 - Kung hindi nakabukas ang chat, `chat_mention` lang ang natatanggap (kapag na-tag, o `@everyone` mula sa dev).
 - `chat_typing`, `chat_delete {id,token}` (dev lang) → `chat_deleted`.

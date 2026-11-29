@@ -478,12 +478,85 @@ function handleCommunity(ws, type, msg) {
   return false;
 }
 
+// -------------------------------------------------------------- presence ---
+// Who is online right now, for the developer's Admin > Online page. Phones say who they are (presence_set);
+// only a socket that proves the ADMIN_TOKEN (admin_watch) receives the list.
+const adminWatchers = new Set();
+let presenceDirty = false;
+
+function presenceList() {
+  const byUid = new Map();
+  for (const o of globals) {
+    if (o.readyState !== WebSocket.OPEN || !o.presence) continue;
+    const prev = byUid.get(o.presence.uid);
+    if (!prev || o.presence.at > prev.at) byUid.set(o.presence.uid, o.presence);
+  }
+  const users = [...byUid.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 300);
+  return { total: globals.size, users };
+}
+
+function pushPresence(ws) {
+  if (ws.readyState === WebSocket.OPEN) send(ws, "presence_list", presenceList());
+}
+
+setInterval(() => {
+  if (!presenceDirty) return;
+  presenceDirty = false;
+  if (!adminWatchers.size) return;
+  const data = JSON.stringify({ type: "presence_list", ...presenceList() });
+  for (const w of adminWatchers) if (w.readyState === WebSocket.OPEN) w.send(data);
+}, 700).unref();
+
+function handlePresence(ws, type, msg) {
+  if (type === "presence_set") {
+    if (!ws.global) return true;
+    const uid = cleanString(msg.uid, 64);
+    const name = cleanString(msg.name, NAME_MAX_LEN);
+    if (!uid || !name) return true;
+    const w = msg.watching && typeof msg.watching === "object" ? msg.watching : null;
+    const avatar = cleanString(msg.avatar, 400);
+    const prev = ws.presence;
+    ws.presence = {
+      uid,
+      name,
+      avatar: /^https?:\/\//.test(avatar) ? avatar : "",
+      decoration: cleanString(msg.decoration, 40),
+      version: cleanString(msg.version, 20),
+      title: w ? cleanString(w.title, 80) : "",
+      episode: w ? parseInt(w.episode, 10) || 0 : 0,
+      since: prev && prev.uid === uid ? prev.since : now(),
+      at: now(),
+    };
+    presenceDirty = true;
+    return true;
+  }
+  if (type === "presence_clear") {
+    ws.presence = null;
+    presenceDirty = true;
+    return true;
+  }
+  if (type === "admin_watch") {
+    if (!ADMIN_TOKEN) return sendError(ws, "announce_disabled", "ADMIN_TOKEN is not set on the server"), true;
+    if (!tokenOk(msg.token)) return sendError(ws, "forbidden", "wrong admin token"), true;
+    adminWatchers.add(ws);
+    pushPresence(ws);
+    return true;
+  }
+  if (type === "admin_unwatch") {
+    adminWatchers.delete(ws);
+    return true;
+  }
+  return false;
+}
+
 function handleGlobal(ws, type, msg) {
+  if (type.startsWith("presence_") || type.startsWith("admin_")) return handlePresence(ws, type, msg);
   if (type.startsWith("chat_")) return handleCommunity(ws, type, msg);
   if (type === "global_join") {
     globals.add(ws);
     ws.global = true;
     send(ws, "global_ready", { online: globals.size });
+    presenceDirty = true;
     if (announcement && now() - announcement.createdAt < Math.min(ANNOUNCE_LATE_JOIN_MS, announcement.durationMs)) {
       send(ws, "announcement", announcementPayload());
     }
@@ -493,6 +566,8 @@ function handleGlobal(ws, type, msg) {
   if (type === "global_leave") {
     globals.delete(ws);
     ws.global = false;
+    ws.presence = null;
+    presenceDirty = true;
     return true;
   }
   if (type === "announce") {
@@ -959,6 +1034,8 @@ wss.on("connection", (ws) => {
 
   ws.on("close", () => {
     globals.delete(ws);
+    adminWatchers.delete(ws);
+    presenceDirty = true;
     handleDisconnect(ws);
   });
   ws.on("error", (err) => console.error("socket error:", err.message));
